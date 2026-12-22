@@ -26,7 +26,7 @@ export default function BrandLogo({
   return (
     <Link href="/" className="inline-flex items-center gap-2.5 group select-none py-0.5">
       <img
-        src="/images/logo.webp"
+        src="/newlogo.jpg"
         alt="VENTERPRISE Logo"
         width={56}
         height={56}

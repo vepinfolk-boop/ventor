@@ -198,7 +198,7 @@ export default function AdminSidebar() {
           {/* Brand Header */}
           <div className="p-4 border-b border-[#0052CC]/30 bg-[#010e24] flex items-center gap-3 shrink-0">
             <img
-              src="/images/logo-emblem.webp"
+              src="/newlogo.jpg"
               alt="VENTERPRISE"
               className="w-9 h-9 rounded-full object-contain shrink-0 shadow-sm"
             />

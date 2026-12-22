@@ -115,7 +115,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     '@type': 'Organization',
     name: 'VENTERPRISE',
     url: baseUrl,
-    logo: `${baseUrl}/images/logo.png`,
+    logo: `${baseUrl}/newlogo.jpg`,
     description: 'Premier multi-category e-commerce and international export platform.',
     contactPoint: {
       '@type': 'ContactPoint',

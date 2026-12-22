@@ -31,10 +31,10 @@ function NavbarLogo({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className={compact ? styles.drawerLogo : styles.logo} aria-label="Venterprise home">
       <Image
-        src="/images/logo-emblem.webp"
+        src="/newlogo.jpg"
         alt="VENTERPRISE - Find more. Shop smart."
-        width={1286}
-        height={1286}
+        width={1254}
+        height={1254}
         sizes={compact ? '44px' : '(max-width: 767px) 44px, 64px'}
         preload={!compact}
         className="rounded-full object-contain"

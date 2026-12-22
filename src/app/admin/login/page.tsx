@@ -67,9 +67,9 @@ export default function AdminLoginPage() {
         <div className="text-center space-y-3 relative z-10 flex flex-col items-center">
           <Link href="/" className="inline-block transition-transform hover:scale-105 mb-2">
             <img
-              src="/images/logo-badge.png"
+              src="/newlogo.jpg"
               alt="VENTERPRISE Round Badge Logo"
-              className="w-28 h-28 sm:w-32 sm:h-32 object-contain drop-shadow-2xl hover:scale-105 transition-transform"
+              className="w-28 h-28 sm:w-32 sm:h-32 rounded-full object-contain drop-shadow-2xl hover:scale-105 transition-transform"
             />
           </Link>
           <div className="inline-flex items-center gap-2 bg-amber-400/10 border border-amber-400/30 text-amber-300 px-3 py-1 rounded-full shadow-xs">
