@@ -1,0 +1,213 @@
+import { connectToDatabase } from '@/lib/mongodb/mongoose';
+import Product, { IProduct } from '@/models/Product';
+import Offer, { IOffer } from '@/models/Offer';
+import Setting from '@/models/Setting';
+import mongoose from 'mongoose';
+import { fallbackProducts } from '@/lib/data/fallbackData';
+
+export interface ICartItemInput {
+  productId: string;
+  quantity: number;
+  variantName?: string;
+  selectedPrice?: number;
+}
+
+export interface IItemPricingBreakdown {
+  productId: string;
+  name: string;
+  sku: string;
+  image: string;
+  variantName?: string;
+  vendorId?: string;
+  shopName?: string;
+  basePrice: number; // Customer role base price
+  finalPrice: number; // Unit price after item-level offers
+  quantity: number;
+  subtotal: number; // basePrice * quantity
+  discount: number; // (basePrice - finalPrice) * quantity
+  total: number; // finalPrice * quantity
+  appliedOfferName?: string;
+}
+
+export interface ICartPricingBreakdown {
+  items: IItemPricingBreakdown[];
+  subtotal: number; // Sum of items' base subtotals
+  itemDiscounts: number; // Sum of items' offer discounts
+  deliveryFee: number;
+  freeDeliveryThreshold: number;
+  total: number; // subtotal - itemDiscounts + deliveryFee
+}
+
+/**
+ * Pricing Engine Service
+ */
+export class PricingService {
+  /**
+   * Calculates the pricing breakdown for a list of cart items and customer profile
+   */
+  static async calculateCart(
+    cartItems: ICartItemInput[],
+    customerType: 'NORMAL' | 'COMMUNITY' | 'WHOLESALE' = 'NORMAL',
+    communityId: string | null = null
+  ): Promise<ICartPricingBreakdown> {
+    const productMap = new Map<string, any>();
+    let activeOffers: any[] = [];
+    let freeDeliveryThreshold = 75;
+    const defaultDeliveryFee = 12.5;
+
+    try {
+      await connectToDatabase();
+
+      const productIds = cartItems
+        .filter((item) => item.productId && mongoose.Types.ObjectId.isValid(item.productId))
+        .map((item) => new mongoose.Types.ObjectId(item.productId));
+      const products = await Product.find({ _id: { $in: productIds }, isActive: true });
+
+      products.forEach((p) => productMap.set(p._id.toString(), p));
+
+      const now = new Date();
+      activeOffers = await Offer.find({
+        isActive: true,
+        voucherRequired: false,
+        startDate: { $lte: now },
+        endDate: { $gte: now },
+        customerTypes: customerType,
+      });
+
+      const settings = await Setting.findOne();
+      if (settings?.freeDeliveryThreshold) {
+        freeDeliveryThreshold = settings.freeDeliveryThreshold;
+      }
+    } catch (dbError) {
+      console.warn('Database error in calculateCart, using fallback data:', dbError);
+      fallbackProducts.forEach((p) => productMap.set(p._id, p));
+    }
+
+    const parsedItemsBreakdown: IItemPricingBreakdown[] = [];
+    let cartSubtotal = 0;
+    let cartItemDiscounts = 0;
+
+    for (const cartItem of cartItems) {
+      let product = productMap.get(cartItem.productId);
+      if (!product) {
+        product = fallbackProducts.find((p) => p._id === cartItem.productId || p.slug === cartItem.productId);
+      }
+      if (!product) continue;
+
+      const qty = cartItem.quantity;
+
+      let basePrice = product.retailPrice || 0;
+      let productImage = product.images?.[0] || '';
+
+      // Support dynamic product variants (size/pack/count/weight)
+      if (cartItem.variantName && product.variants && product.variants.length > 0) {
+        const matchedVariant = product.variants.find((v: any) => v.name === cartItem.variantName);
+        if (matchedVariant) {
+          basePrice = matchedVariant.price;
+          if (matchedVariant.image) {
+            productImage = matchedVariant.image;
+          }
+        }
+      } else if (cartItem.selectedPrice && cartItem.selectedPrice > 0) {
+        basePrice = cartItem.selectedPrice;
+      }
+
+      if (customerType === 'WHOLESALE') {
+        basePrice = product.wholesalePrice || basePrice;
+
+        if (product.bulkPricing && product.bulkPricing.length > 0) {
+          let highestTierDiscount = 0;
+          for (const tier of product.bulkPricing) {
+            if (qty >= tier.minQty && tier.discountPercent > highestTierDiscount) {
+              highestTierDiscount = tier.discountPercent;
+            }
+          }
+          if (highestTierDiscount > 0) {
+            basePrice = basePrice * (1 - highestTierDiscount / 100);
+          }
+        }
+      } else if (customerType === 'COMMUNITY') {
+        basePrice = product.communityPrice || basePrice;
+      }
+
+      let bestDiscountAmount = 0;
+      let appliedOfferName: string | undefined;
+
+      const matchingOffers = activeOffers.filter((offer) => {
+        if (offer.communityIds && offer.communityIds.length > 0) {
+          if (!communityId || !offer.communityIds.some((id: any) => id.toString() === communityId)) {
+            return false;
+          }
+        }
+        const hasProducts = offer.productIds && offer.productIds.length > 0;
+        const matchesProduct = hasProducts && offer.productIds.some((id: any) => id.toString() === product._id.toString());
+
+        const hasCategories = offer.categoryIds && offer.categoryIds.length > 0;
+        const matchesCategory =
+          hasCategories && offer.categoryIds.some((id: any) => id.toString() === (product.categoryId?._id || product.categoryId).toString());
+
+        if (hasProducts || hasCategories) {
+          return matchesProduct || matchesCategory;
+        }
+
+        return true;
+      });
+
+      for (const offer of matchingOffers) {
+        let discount = 0;
+        if (offer.discountType === 'PERCENTAGE') {
+          discount = basePrice * (offer.discountValue / 100);
+          if (offer.maximumDiscount && discount > offer.maximumDiscount) {
+            discount = offer.maximumDiscount;
+          }
+        } else if (offer.discountType === 'FIXED') {
+          discount = offer.discountValue;
+        }
+
+        discount = Math.min(discount, basePrice);
+
+        if (discount > bestDiscountAmount) {
+          bestDiscountAmount = discount;
+          appliedOfferName = offer.name;
+        }
+      }
+
+      const finalPrice = Math.max(0, basePrice - bestDiscountAmount);
+      const subtotal = basePrice * qty;
+      const discount = (basePrice - finalPrice) * qty;
+      const total = finalPrice * qty;
+
+      cartSubtotal += subtotal;
+      cartItemDiscounts += discount;
+
+      parsedItemsBreakdown.push({
+        productId: product._id.toString(),
+        name: product.name,
+        sku: product.sku,
+        image: productImage || product.images?.[0] || '',
+        variantName: cartItem.variantName,
+        vendorId: product.vendorId?.toString() || product.vendorId,
+        shopName: product.shopName,
+        basePrice,
+        finalPrice,
+        quantity: qty,
+        subtotal,
+        discount,
+        total,
+        appliedOfferName,
+      });
+    }
+
+    const cartTotalAfterOffers = cartSubtotal - cartItemDiscounts;
+    const deliveryFee = cartTotalAfterOffers >= freeDeliveryThreshold ? 0 : defaultDeliveryFee;
+
+    return {
+      items: parsedItemsBreakdown,
+      subtotal: Math.round(cartSubtotal * 100) / 100,
+      itemDiscounts: Math.round(cartItemDiscounts * 100) / 100,
+      deliveryFee: Math.round(deliveryFee * 100) / 100,
+      freeDeliveryThreshold,
+      total: Math.round((cartTotalAfterOffers + deliveryFee) * 100) / 100,
+    };
+  }
+}
